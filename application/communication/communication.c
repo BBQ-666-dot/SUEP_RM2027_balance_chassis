@@ -37,7 +37,7 @@
 #define UART2_OFFLINE_TIME 200  // ms
 
 #define USART_RX_BUF_LENGHT 512
-#define USART1_FIFO_BUF_LENGTH 1024
+#define USART6_FIFO_BUF_LENGTH 1024
 
 /**
  * @brief 数据包初始化宏定义
@@ -102,17 +102,17 @@ Data_Rc_s     Receive_Data_Rc;
 Data_Gimbal_s Receive_Data_Gimbal;
 
 // receive data buffer
-uint8_t usart1_buf[2][USART_RX_BUF_LENGHT];
-fifo_s_t usart1_fifo;
-uint8_t usart1_fifo_buf[USART1_FIFO_BUF_LENGTH];
-UnpackData_t usart1_unpack_obj;
+uint8_t usart6_buf[2][USART_RX_BUF_LENGHT];
+fifo_s_t usart6_fifo;
+uint8_t usart6_fifo_buf[USART6_FIFO_BUF_LENGTH];
+UnpackData_t usart6_unpack_obj;
 // clang-format on
 
 /*******************************************************************************/
 /* Main Functions                                                              */
 /*     Uart2SendDataInit                                                       */
-/*     Usart1Init                                                              */
-/*     USART1_IRQHandler                                                       */
+/*     Usart6Init                                                              */
+/*     USART6_IRQHandler                                                       */
 /*******************************************************************************/
 
 // uart数据包初始化
@@ -123,39 +123,39 @@ void Uart2SendDataInit(void)
     UART2DataInit(Gimbal);
 }
 
-// 4pin Uart串口初始化
-void Usart1Init(void)
+// 3pin UART1 / USART6 板间通信初始化
+void Usart6Init(void)
 {
-    fifo_s_init(&usart1_fifo, usart1_fifo_buf, USART1_FIFO_BUF_LENGTH);
-    usart1_init(usart1_buf[0], usart1_buf[1], USART_RX_BUF_LENGHT);
+    fifo_s_init(&usart6_fifo, usart6_fifo_buf, USART6_FIFO_BUF_LENGTH);
+    usart6_init(usart6_buf[0], usart6_buf[1], USART_RX_BUF_LENGHT);
 
     Uart2SendDataInit();
 }
 
-// 4pin Uart口中断处理函数
-void USART1_IRQHandler(void)
+// 3pin UART1 / USART6 接收中断处理函数
+void USART6_IRQHandler(void)
 {
     static volatile uint8_t res;
-    if (USART1->SR & UART_FLAG_IDLE) {
-        __HAL_UART_CLEAR_PEFLAG(&huart1);
+    if (USART6->SR & UART_FLAG_IDLE) {
+        __HAL_UART_CLEAR_PEFLAG(&huart6);
 
         static uint16_t this_time_rx_len = 0;
 
-        if ((huart1.hdmarx->Instance->CR & DMA_SxCR_CT) == RESET) {
-            __HAL_DMA_DISABLE(huart1.hdmarx);
-            this_time_rx_len = USART_RX_BUF_LENGHT - __HAL_DMA_GET_COUNTER(huart1.hdmarx);
-            __HAL_DMA_SET_COUNTER(huart1.hdmarx, USART_RX_BUF_LENGHT);
-            huart1.hdmarx->Instance->CR |= DMA_SxCR_CT;
-            __HAL_DMA_ENABLE(huart1.hdmarx);
-            fifo_s_puts(&usart1_fifo, (char *)usart1_buf[0], this_time_rx_len);
+        if ((huart6.hdmarx->Instance->CR & DMA_SxCR_CT) == RESET) {
+            __HAL_DMA_DISABLE(huart6.hdmarx);
+            this_time_rx_len = USART_RX_BUF_LENGHT - __HAL_DMA_GET_COUNTER(huart6.hdmarx);
+            __HAL_DMA_SET_COUNTER(huart6.hdmarx, USART_RX_BUF_LENGHT);
+            huart6.hdmarx->Instance->CR |= DMA_SxCR_CT;
+            __HAL_DMA_ENABLE(huart6.hdmarx);
+            fifo_s_puts(&usart6_fifo, (char *)usart6_buf[0], this_time_rx_len);
             LastReceiveTime.Interrupt = HAL_GetTick();
         } else {
-            __HAL_DMA_DISABLE(huart1.hdmarx);
-            this_time_rx_len = USART_RX_BUF_LENGHT - __HAL_DMA_GET_COUNTER(huart1.hdmarx);
-            __HAL_DMA_SET_COUNTER(huart1.hdmarx, USART_RX_BUF_LENGHT);
-            huart1.hdmarx->Instance->CR &= ~(DMA_SxCR_CT);
-            __HAL_DMA_ENABLE(huart1.hdmarx);
-            fifo_s_puts(&usart1_fifo, (char *)usart1_buf[1], this_time_rx_len);
+            __HAL_DMA_DISABLE(huart6.hdmarx);
+            this_time_rx_len = USART_RX_BUF_LENGHT - __HAL_DMA_GET_COUNTER(huart6.hdmarx);
+            __HAL_DMA_SET_COUNTER(huart6.hdmarx, USART_RX_BUF_LENGHT);
+            huart6.hdmarx->Instance->CR &= ~(DMA_SxCR_CT);
+            __HAL_DMA_ENABLE(huart6.hdmarx);
+            fifo_s_puts(&usart6_fifo, (char *)usart6_buf[1], this_time_rx_len);
             LastReceiveTime.Interrupt = HAL_GetTick();
         }
     }
@@ -248,10 +248,10 @@ void Uart2DataSolve(uint8_t * frame)
 void DataUnpack(void)
 {
     uint8_t byte = 0;
-    UnpackData_t * p_obj = &usart1_unpack_obj;
+    UnpackData_t * p_obj = &usart6_unpack_obj;
 
-    while (fifo_s_used(&usart1_fifo)) {
-        byte = fifo_s_get(&usart1_fifo);
+    while (fifo_s_used(&usart6_fifo)) {
+        byte = fifo_s_get(&usart6_fifo);
         switch (p_obj->unpack_step) {
             case STEP_HEADER_SOF: {
                 if (byte == UART2_COMMUNICATE_SOF) {
@@ -332,7 +332,7 @@ void Uart2TaskLoop(void)
     LAST_TASK_TIME = HAL_GetTick();
 
 #if __SELF_BOARD_ID == C_BOARD_BALANCE_CHASSIS
-    Uart2CheckDurationAndSend(Rc);
+    // 底盘只接收云台发来的 Rc/Gimbal 数据，不再发送 Rc
 #elif __SELF_BOARD_ID == C_BOARD_BALANCE_GIMBAL
     Uart2CheckDurationAndSend(Gimbal);
 #elif __SELF_BOARD_ID == C_BOARD_DEFAULT

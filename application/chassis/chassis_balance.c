@@ -1380,7 +1380,7 @@ static void RollController(void)
         MAX_IOUT_CHASSIS_ROLL_ANGLE,
         MAX_OUT_CHASSIS_ROLL_ANGLE);
 
-    // 同步到原 PID 结构，供 VOFA 继续观察 set/fdb/P/I/D/out。
+    // 同步到原 PID 结构，供调试继续观察 set/fdb/P/I/D/out。
     CHASSIS.pid.roll_angle.set = CHASSIS.ref.body.roll;
     CHASSIS.pid.roll_angle.fdb = roll_feedback;
     CHASSIS.pid.roll_angle.error[2] = CHASSIS.pid.roll_angle.error[1];

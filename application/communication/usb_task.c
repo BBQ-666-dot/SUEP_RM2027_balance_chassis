@@ -1,7 +1,7 @@
 /**
   ****************************(C) COPYRIGHT 2024 Polarbear*************************
   * @file       usb_task.c/h
-  * @brief      通过USB串口与上位机通信（仅接收，发送由 communication_task.c 的 VOFA+ 处理）
+  * @brief      通过USB串口与上位机通信（仅接收；VOFA 发送已移除）
   * @note
   * @history
   *  Version    Date            Author          Modification

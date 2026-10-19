@@ -13,10 +13,10 @@
 #define __SELF_BOARD_ID C_BOARD_BALANCE_CHASSIS // 本板ID
 #define __GYRO_BIAS_YAW  0.003096855f           // 陀螺仪零飘，单位rad/s
 
-#define __CONTROL_LINK_RC  CL_RC_DIRECT  // 控制链路选择：遥控器接收机接底盘C板UART3
+#define __CONTROL_LINK_RC  CL_RC_UART2  // 控制链路选择：遥控器数据由云台板经 USART6 转发
 #define __CONTROL_LINK_KM  CL_KM_RC      // 控制链路选择：键鼠数据
 
-#define __VIRTUAL_GIMBAL_FROM VG_FROM_CAN // 虚拟云台数据来源（用于云台底盘分离控制）
+#define __VIRTUAL_GIMBAL_FROM VG_FROM_UART2 // 虚拟云台数据来源：通过 USART6 板间通信获取 yaw 数据
 
 /*-------------------- Chassis --------------------*/
 // 底盘任务相关宏定义
@@ -130,7 +130,7 @@
 #define WHEEL_DEADZONE (0.01f)  // (m/s)轮子速度死区
 
 // ratio parameters ---------------------
-#define FF_RATIO               (0.8f)   // 前馈比例系数
+#define FF_RATIO               (0.4f)   // 前馈比例系数
 #define ROLL_VEL_LIMIT_FACTOR  (0.1f)    // roll角速度抑制比例系数
 
 // motor parameters ---------------------

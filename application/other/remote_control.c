@@ -260,7 +260,7 @@ void USART3_IRQHandler(void)
                 //记录数据接收时间
                 last_receive_time = HAL_GetTick();
                 detect_hook(DBUS_TOE);
-//                sbus_to_usart1(sbus_rx_buf[0]);不发送数据
+//                sbus_to_usart1(sbus_rx_buf[0]);  // 已禁用：USART1 现用于裁判系统
             } 
             else if (this_time_rx_len == SBUS_RC_FRAME_LENGTH)
             {
@@ -313,7 +313,7 @@ void USART3_IRQHandler(void)
                 //记录数据接收时间
                 last_receive_time = HAL_GetTick();
                 detect_hook(DBUS_TOE);
-                // sbus_to_usart1(sbus_rx_buf[1]);  // 禁用: 与 Vofa HAL_UART_Transmit 共用 USART1 导致竞态
+                // sbus_to_usart1(sbus_rx_buf[1]);  // 已禁用：USART1 现用于裁判系统
             }
             else if (this_time_rx_len == SBUS_RC_FRAME_LENGTH)
             {

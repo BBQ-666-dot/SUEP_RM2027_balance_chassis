@@ -172,8 +172,6 @@ set(APPLICATION_SOURCES
     ${APPLICATION_DIR}/communication/communication_task.c
     ${APPLICATION_DIR}/communication/communication.c
     ${APPLICATION_DIR}/communication/usb_task.c
-    ${APPLICATION_DIR}/communication/Vofa.c
-    ${APPLICATION_DIR}/communication/Vofa_stm32.c
     ${APPLICATION_DIR}/custom_controller/custom_controller.c
     ${APPLICATION_DIR}/custom_controller/custom_controller_task.c
     ${APPLICATION_DIR}/custom_controller/custom_controller_penguin_mini.c

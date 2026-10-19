@@ -24,7 +24,7 @@
 #include "stdbool.h"
 #include "struct_typedef.h"
 
-extern void Usart1Init(void);
+extern void Usart6Init(void);
 
 extern void Uart2TaskLoop(void);
 
