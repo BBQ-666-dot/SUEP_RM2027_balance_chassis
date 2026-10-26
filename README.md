@@ -1,4 +1,4 @@
-# StandardRobot++
+# SUEP_RM2027_balance_chassis
 ## 这是一个基于深北莫电控框架开发的串腿平衡步兵的底盘电控工程，采用Cmake构建，openocd下载调试
 
 <div align=center>
