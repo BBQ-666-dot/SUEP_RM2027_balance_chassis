@@ -46,6 +46,22 @@
 #define POS_DEBUG_LEG_LENGTH_RATE_MAX   (0.20f)  // (m/s) 中档与上档切换时的最大腿长变化速度
 #define POS_DEBUG_GRAVITY_FF_RATIO      (0.30f)  // POS_DEBUG 重力前馈比例；下地初调从 20% 开始
 
+// 每次进入 POS_DEBUG 关节先起立；双腿分别满足长度/角度条件并保持 100 ms 后关节接入 LQR。
+// 起立关节只使用独立 F/Tp PD，不叠加 LQR、Roll、Yaw 或重力前馈；驱动轮始终使用 LQR。
+#define POS_DEBUG_STAND_UP_LENGTH_REF       (0.18f)  // m，收腿目标低于接管门槛，避免渐近等待
+#define POS_DEBUG_STAND_UP_TAKEOVER_LENGTH  (0.25f)  // m，要求左右腿都不超过此值
+#define POS_DEBUG_STAND_UP_TAKEOVER_THETA   (0.25f)  // rad，|rod.Theta| 的初始调试阈值
+#define POS_DEBUG_STAND_UP_HOLD_MS          (10U)
+#define KP_POS_DEBUG_STAND_UP_LENGTH       (450.0f) // N/m 250
+#define KD_POS_DEBUG_STAND_UP_LENGTH       (25.0f)  // N/(m/s)，使用实测速度阻尼
+#define MAX_OUT_POS_DEBUG_STAND_UP_FORCE   (30.0f)  // N，起立阶段 F 绝对值上限
+#define KP_POS_DEBUG_STAND_UP_THETA        (8.0f)   // N*m/rad，2个关节的力矩增益
+#define KD_POS_DEBUG_STAND_UP_THETA        (0.15f)  // N*m/(rad/s)
+#define MAX_OUT_POS_DEBUG_STAND_UP_TP      (3.5f)   // N*m，起立阶段 Tp 绝对值上限
+// 当前映射下 rod.Theta 增大需要 Phi0 减小，因此两侧默认均为 -1；最终仍乘各关节方向。
+#define POS_DEBUG_STAND_UP_LEFT_TP_DIRECTION  (-1.0f)
+#define POS_DEBUG_STAND_UP_RIGHT_TP_DIRECTION (-1.0f)
+
 // POS_DEBUG 腿长相关 theta 平衡点。
 // 控制器使用 theta_error = theta_fdb - theta_ref；等价的 X0_OFFSET 为 -theta_ref。
 // 当前采用固定腿长数据的第一轮半量修正：短腿偏置较大，随腿长增加逐渐减小。
@@ -98,12 +114,12 @@
 // 左右腿摆角差 PD。
 // 输入：theta_left - theta_right、theta_dot_left - theta_dot_right。
 // 输出：差动力矩 Tp_split，单位 N*m。
-#define KP_POS_DEBUG_LEG_SPLIT              (1.80f)  // N*m/rad
+#define KP_POS_DEBUG_LEG_SPLIT              (2.00f)  // N*m/rad
 #define KD_POS_DEBUG_LEG_SPLIT              (0.03f)  // N*m/(rad/s)
 
 // 劈叉抑制最大差动力矩。
 // 建议初期不超过 POS_DEBUG_MAX_LEG_TP 的 10% 左右。
-#define MAX_OUT_POS_DEBUG_LEG_SPLIT         (0.30f)  // N*m
+#define MAX_OUT_POS_DEBUG_LEG_SPLIT         (0.50f)  // N*m
 
 
 /*================ POS_DEBUG Yaw 双环控制 ================*/
@@ -130,7 +146,7 @@
 #define WHEEL_DEADZONE (0.01f)  // (m/s)轮子速度死区
 
 // ratio parameters ---------------------
-#define FF_RATIO               (0.4f)   // 前馈比例系数
+#define FF_RATIO               (0.2f)   // 前馈比例系数
 #define ROLL_VEL_LIMIT_FACTOR  (0.1f)    // roll角速度抑制比例系数
 
 // motor parameters ---------------------
@@ -268,15 +284,15 @@
 #define KI_CHASSIS_YAW_ANGLE                (0.00f)
 #define KD_CHASSIS_YAW_ANGLE                (0.00f)
 #define MAX_IOUT_CHASSIS_YAW_ANGLE          (0.00f)
-#define MAX_OUT_CHASSIS_YAW_ANGLE           (1.00f)  // rad/s
+#define MAX_OUT_CHASSIS_YAW_ANGLE           (2.00f)  // rad/s
 
 // Yaw 角速度内环：输出左右轮差动力矩 N*m。
 // 初期只使用 P，先确认极性和响应。
-#define KP_CHASSIS_YAW_VELOCITY             (2.00f)
+#define KP_CHASSIS_YAW_VELOCITY             (3.00f)
 #define KI_CHASSIS_YAW_VELOCITY             (0.001f)
 #define KD_CHASSIS_YAW_VELOCITY             (0.00f)
 #define MAX_IOUT_CHASSIS_YAW_VELOCITY       (0.00f)
-#define MAX_OUT_CHASSIS_YAW_VELOCITY        (2.00f)  // N*m
+#define MAX_OUT_CHASSIS_YAW_VELOCITY        (2.50f)  // N*m
 
 // vel_add PID参数
 #define KP_CHASSIS_VEL_ADD        (0.1f) //0.1

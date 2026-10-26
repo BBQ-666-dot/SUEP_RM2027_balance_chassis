@@ -143,7 +143,7 @@
     "cmake.configureOnOpen": true,
     "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
     "cortex-debug.variableUseNaturalFormat": true,
-    "python.analysis.stubPath": "C:\\Users\\cheng\\.kendryte\\k230_canmv_pylance\\75d8052effdf00a3\\typings",
+    "python.analysis.stubPath": "C:\\Users\\cheng\\.kendryte\\k230_canmv_pylance\\f9b221a1cd10aefb\\typings",
     "emberprobe.sampleFrequencyHz": 200,
     "memory-view.trackDebuggers": [
         "ozone",
@@ -153,5 +153,8 @@
         "ozone",
         "orbit"
     ],
-    "orbit.defaultProgram": "d:\\rm\\chezu\\balance_infantry(chuan)\\chassis\\SUEP_RM2027_balance_chassis\\build\\standard_robot.elf"
+    "orbit.defaultProgram": "d:\\rm\\chezu\\balance_infantry(chuan)\\chassis\\SUEP_RM2027_balance_chassis\\build\\standard_robot.elf",
+    "python.analysis.extraPaths": [
+        "C:\\Users\\cheng\\.kendryte\\k230_canmv_stubs\\f76584b175753c3603e00a1559baed550b5b37fc"
+    ]
 }

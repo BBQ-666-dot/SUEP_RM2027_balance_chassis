@@ -27,6 +27,7 @@
 #include "math.h"
 #include "motor.h"
 #include "pid.h"
+#include "pos_debug_stand_up.h"
 #include "remote_control.h"
 #include "struct_typedef.h"
 #include "user_lib.h"
@@ -243,6 +244,7 @@ typedef struct
     uint8_t error_code;    // 底盘错误代码
     int8_t step;           // 底盘运行步骤号
     uint32_t step_time;    // (ms)底盘步骤运行时间
+    PosDebugStandUp_s pos_debug_stand_up;  // POS_DEBUG 起立阶段及接管计时，可直接观测
 
     /*-------------------- Motors --------------------*/
     // 平衡底盘有2个驱动轮电机和4个关节电机

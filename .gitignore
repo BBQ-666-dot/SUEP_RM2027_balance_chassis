@@ -77,7 +77,10 @@ vofa*.csv
 
 # Test workspaces and Python cache files
 test/
-tests/
+tests/*
+!tests/test_pos_debug_stand_up.c
+!tests/test_pos_debug_stand_up_integration.c
+!tests/run_pos_debug_tests.py
 __pycache__/
 .pytest_cache/
 *.pyc
