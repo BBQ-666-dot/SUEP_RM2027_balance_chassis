@@ -115,6 +115,9 @@ int main(void)
     RunControl(ready_at);
     RunControl(ready_at + POS_DEBUG_STAND_UP_HOLD_MS - 1U);
     assert(CHASSIS.pos_debug_stand_up.state == POS_DEBUG_STAND_UP_PREPARE);
+    for (uint8_t i = 0; i < 2; i++) {
+        assert(CHASSIS.cmd.leg[i].rod.F == 0.0f); /* at the stand-up PD target */
+    }
     CHASSIS.pid.pos_debug_leg_length_force[0].Iout = 9.0f;
     CHASSIS.pid.yaw_angle.Iout = 8.0f;
     RunControl(ready_at + POS_DEBUG_STAND_UP_HOLD_MS);
@@ -123,8 +126,26 @@ int main(void)
     assert(CHASSIS.ref.leg_state[0].x_dot == 0.0f);
     assert(CHASSIS.pid.yaw_angle.Iout == 0.0f);
     assert(fabsf(CHASSIS.pid.pos_debug_leg_length_force[0].Iout) < 0.01f);
-    assert(CHASSIS.cmd.leg[0].rod.F > 0.0f); /* existing gravity/length loop resumes */
+    for (uint8_t i = 0; i < 2; i++) {
+        assert(CHASSIS.cmd.leg[i].rod.F == -MAX_OUT_POS_DEBUG_LEG_LENGTH_FORCE);
+    }
     assert(wheel_can_current[0] != 0 && wheel_can_current[1] != 0);
+
+    /* Shorten each leg by a different amount so both motor forces are inside
+     * the clamp. Motor force plus passive extension must recover the demand. */
+    CHASSIS.fdb.leg[0].rod.L0 = 0.15f;
+    CHASSIS.fdb.leg[1].rod.L0 = 0.16f;
+    RunControl(ready_at + POS_DEBUG_STAND_UP_HOLD_MS + 1U);
+    const float spring_force_n[2] = {73.040377f, 73.358406f};
+    for (uint8_t i = 0; i < 2; i++) {
+        const float motor_force = CHASSIS.cmd.leg[i].rod.F;
+        const float demand = POS_DEBUG_GRAVITY_FF_RATIO *
+            LegFeedForward(CHASSIS.fdb.leg_state[i].theta) +
+            POS_DEBUG_LEG_FORCE_DIRECTION * CHASSIS.pid.pos_debug_leg_length_force[i].out;
+        assert(fabsf(motor_force) < MAX_OUT_POS_DEBUG_LEG_LENGTH_FORCE);
+        assert(fabsf(motor_force + spring_force_n[i] - demand) < 1e-4f);
+    }
+    SetLegFeedback(0.18f, -0.10f);
 
     /* Chassis-follow-gimbal: the serial joint angle is the chassis yaw error and
      * the yaw stick must no longer command the chassis. */

@@ -42,9 +42,10 @@
 #define POS_DEBUG_MAX_JOINT_TORQUE     (3.0f)   // (N*m) 架空调试关节力矩限幅
 #define POS_DEBUG_LEG_FORCE_DIRECTION  (1.0f)   // 正误差对应伸腿；方向反了改为 -1.0f
 #define POS_DEBUG_LEG_LENGTH_MID_REF    (0.20f)  // (m) 模式开关中档腿长目标
-#define POS_DEBUG_LEG_LENGTH_UP_REF     (0.20f)  // (m) 模式开关上档腿长目标
+#define POS_DEBUG_LEG_LENGTH_UP_REF     (0.30f)  // (m) 模式开关上档腿长目标
 #define POS_DEBUG_LEG_LENGTH_RATE_MAX   (0.20f)  // (m/s) 中档与上档切换时的最大腿长变化速度
-#define POS_DEBUG_GRAVITY_FF_RATIO      (0.30f)  // POS_DEBUG 重力前馈比例；下地初调从 20% 开始
+#define POS_DEBUG_GRAVITY_FF_RATIO      (1.0f)  // POS_DEBUG 重力前馈比例；下地初调从 20% 开始
+#define POS_DEBUG_GAS_SPRING_FORCE_N    (150.0f) // 每条腿一根气弹簧的额定推力（N）
 
 // 每次进入 POS_DEBUG 关节先起立；双腿分别满足长度/角度条件并保持 100 ms 后关节接入 LQR。
 // 起立关节只使用独立 F/Tp PD，不叠加 LQR、Roll、Yaw 或重力前馈；驱动轮始终使用 LQR。
@@ -114,7 +115,7 @@
 // 左右腿摆角差 PD。
 // 输入：theta_left - theta_right、theta_dot_left - theta_dot_right。
 // 输出：差动力矩 Tp_split，单位 N*m。
-#define KP_POS_DEBUG_LEG_SPLIT              (1.00f)  // N*m/rad
+#define KP_POS_DEBUG_LEG_SPLIT              (1.50f)  // N*m/rad
 #define KD_POS_DEBUG_LEG_SPLIT              (0.03f)  // N*m/(rad/s)
 
 // 劈叉抑制最大差动力矩。
@@ -163,7 +164,7 @@
 
 // 1：模式开关上档进入 POS_DEBUG 后，yaw 不再跟随云台，改为按固定角速度持续自转；
 //    中档仍执行上面的跟随云台逻辑。0：关闭该功能。
-#define POS_DEBUG_YAW_SPIN_ENABLE           (1)
+#define POS_DEBUG_YAW_SPIN_ENABLE           (0)
 
 // 自转目标角速度，(rad/s)。正号与 fdb.body.yaw_dot 同向；实车转向相反时改为负值。
 // 该目标直接作为角速度内环的设定值，不受 MAX_OUT_CHASSIS_YAW_ANGLE 限幅。

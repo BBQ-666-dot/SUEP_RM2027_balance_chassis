@@ -1521,6 +1521,14 @@ static void RollController(void)
 #endif
 }
 
+// 按单侧实测腿长（m）拟合气弹簧沿伸腿方向提供的轴向力（N）。
+static float GasSpringExtensionForce(float leg_length_m)
+{
+    return POS_DEBUG_GAS_SPRING_FORCE_N *
+        (0.454465f + leg_length_m * (0.220712f + leg_length_m *
+        (-0.0286685f + leg_length_m * 0.00269336f)));
+}
+
 /**
  * @brief 腿部力矩控制
  */
@@ -1533,17 +1541,17 @@ static void LegTorqueController(void)
     //     fp32_constrain(CHASSIS.fdb.body.roll_dot * ROLL_VEL_LIMIT_FACTOR, -0.2, 0.2);
 
     if (CHASSIS.mode == CHASSIS_POS_DEBUG) {
-        // POS_DEBUG：腿长 PID 叠加渐进式重力前馈；LocomotionController 已给出 Tp。
+        // 关节进入 LQR 后，电机只需提供目标轴向力与气弹簧伸腿力的差值。
         for (uint8_t i = 0; i < 2; i++) {
+            const float leg_length_m = CHASSIS.fdb.leg[i].rod.L0;
             F_ff = POS_DEBUG_GRAVITY_FF_RATIO *
                 LegFeedForward(CHASSIS.fdb.leg_state[i].theta);
             F_compensate = POS_DEBUG_LEG_FORCE_DIRECTION * PID_calc(
-                &CHASSIS.pid.pos_debug_leg_length_force[i], CHASSIS.fdb.leg[i].rod.L0,
+                &CHASSIS.pid.pos_debug_leg_length_force[i], leg_length_m,
                 CHASSIS.ref.rod_L0[i]);
 
-            // 前馈与 PID 共用原有 40 N 安全范围，避免前馈叠加后突破原力控上限。
             CHASSIS.cmd.leg[i].rod.F = fp32_constrain(
-                F_ff + F_compensate,
+                F_ff + F_compensate - GasSpringExtensionForce(leg_length_m),
                 -MAX_OUT_POS_DEBUG_LEG_LENGTH_FORCE,
                 MAX_OUT_POS_DEBUG_LEG_LENGTH_FORCE);
         }
