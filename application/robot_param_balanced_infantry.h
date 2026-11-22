@@ -42,7 +42,7 @@
 #define POS_DEBUG_MAX_JOINT_TORQUE     (3.0f)   // (N*m) 架空调试关节力矩限幅
 #define POS_DEBUG_LEG_FORCE_DIRECTION  (1.0f)   // 正误差对应伸腿；方向反了改为 -1.0f
 #define POS_DEBUG_LEG_LENGTH_MID_REF    (0.20f)  // (m) 模式开关中档腿长目标
-#define POS_DEBUG_LEG_LENGTH_UP_REF     (0.35f)  // (m) 模式开关上档腿长目标
+#define POS_DEBUG_LEG_LENGTH_UP_REF     (0.20f)  // (m) 模式开关上档腿长目标
 #define POS_DEBUG_LEG_LENGTH_RATE_MAX   (0.20f)  // (m/s) 中档与上档切换时的最大腿长变化速度
 #define POS_DEBUG_GRAVITY_FF_RATIO      (0.30f)  // POS_DEBUG 重力前馈比例；下地初调从 20% 开始
 
@@ -50,12 +50,12 @@
 // 起立关节只使用独立 F/Tp PD，不叠加 LQR、Roll、Yaw 或重力前馈；驱动轮始终使用 LQR。
 #define POS_DEBUG_STAND_UP_LENGTH_REF       (0.18f)  // m，收腿目标低于接管门槛，避免渐近等待
 #define POS_DEBUG_STAND_UP_TAKEOVER_LENGTH  (0.25f)  // m，要求左右腿都不超过此值
-#define POS_DEBUG_STAND_UP_TAKEOVER_THETA   (0.25f)  // rad，|rod.Theta| 的初始调试阈值
-#define POS_DEBUG_STAND_UP_HOLD_MS          (10U)
+#define POS_DEBUG_STAND_UP_TAKEOVER_THETA   (0.35f)  // rad，|rod.Theta| 的初始调试阈值
+#define POS_DEBUG_STAND_UP_HOLD_MS          (2U)
 #define KP_POS_DEBUG_STAND_UP_LENGTH       (450.0f) // N/m 250
 #define KD_POS_DEBUG_STAND_UP_LENGTH       (25.0f)  // N/(m/s)，使用实测速度阻尼
 #define MAX_OUT_POS_DEBUG_STAND_UP_FORCE   (30.0f)  // N，起立阶段 F 绝对值上限
-#define KP_POS_DEBUG_STAND_UP_THETA        (8.0f)   // N*m/rad，2个关节的力矩增益
+#define KP_POS_DEBUG_STAND_UP_THETA        (6.5f)   // N*m/rad，2个关节的力矩增益
 #define KD_POS_DEBUG_STAND_UP_THETA        (0.15f)  // N*m/(rad/s)
 #define MAX_OUT_POS_DEBUG_STAND_UP_TP      (3.5f)   // N*m，起立阶段 Tp 绝对值上限
 // 当前映射下 rod.Theta 增大需要 Phi0 减小，因此两侧默认均为 -1；最终仍乘各关节方向。
@@ -114,12 +114,12 @@
 // 左右腿摆角差 PD。
 // 输入：theta_left - theta_right、theta_dot_left - theta_dot_right。
 // 输出：差动力矩 Tp_split，单位 N*m。
-#define KP_POS_DEBUG_LEG_SPLIT              (2.00f)  // N*m/rad
+#define KP_POS_DEBUG_LEG_SPLIT              (1.00f)  // N*m/rad
 #define KD_POS_DEBUG_LEG_SPLIT              (0.03f)  // N*m/(rad/s)
 
 // 劈叉抑制最大差动力矩。
 // 建议初期不超过 POS_DEBUG_MAX_LEG_TP 的 10% 左右。
-#define MAX_OUT_POS_DEBUG_LEG_SPLIT         (0.50f)  // N*m
+#define MAX_OUT_POS_DEBUG_LEG_SPLIT         (0.30f)  // N*m
 
 
 /*================ POS_DEBUG Yaw 双环控制 ================*/
@@ -132,6 +132,7 @@
 #define POS_DEBUG_YAW_ANGLE_LOOP_ENABLE     (1)
 
 // 遥控器满杆时 yaw 目标角度的最大变化速度。
+// 仅在 POS_DEBUG_YAW_FOLLOW_GIMBAL_ENABLE = 0（遥控器控制 yaw）时使用。
 #define POS_DEBUG_YAW_REF_RATE_MAX          (1.50f)  // rad/s 0.5
 #define POS_DEBUG_YAW_REF_LEAD_MAX          (0.50f)  // rad，目标相对反馈最大超前量，必须小于 PI
 #define POS_DEBUG_YAW_RATE_FF               (1.00f)  // 目标角速度前馈系数；0 关闭，1 完整前馈
@@ -139,6 +140,34 @@
 // Yaw 差动力矩方向。
 // 正 yaw 误差产生的差动力矩若让 yaw 误差增大，则修改为 -1.0f。
 #define POS_DEBUG_YAW_TORQUE_DIRECTION      (1.0f)
+
+
+/*================ POS_DEBUG 底盘跟随云台 ================*/
+
+// 1：POS_DEBUG 下底盘 yaw 跟随云台相对角（板间串口 yaw_motor_pos），
+//    遥控器 ch[2] 不再控制 yaw；0：保持原来的遥控器 yaw 双环控制。
+#define POS_DEBUG_YAW_FOLLOW_GIMBAL_ENABLE  (1)
+
+// 云台相对角 -> 底盘 yaw 误差的方向。
+// 实车先架空验证：推云台向左转，底盘应朝让云台相对角减小的方向转，否则改成 -1.0f。
+#define POS_DEBUG_YAW_FOLLOW_DIRECTION      (1.0f)
+
+// 云台中值与底盘正方向的安装偏差（rad），需要微调对准时改这里。
+#define POS_DEBUG_YAW_FOLLOW_OFFSET         (0.00f)
+
+// 云台相对角死区（rad）：|误差| 小于该值时不输出转向，抑制静止时的抖动。
+#define POS_DEBUG_YAW_FOLLOW_DEADBAND       (0.02f)
+
+
+/*================ POS_DEBUG Yaw 恒定角速度自转 ================*/
+
+// 1：模式开关上档进入 POS_DEBUG 后，yaw 不再跟随云台，改为按固定角速度持续自转；
+//    中档仍执行上面的跟随云台逻辑。0：关闭该功能。
+#define POS_DEBUG_YAW_SPIN_ENABLE           (1)
+
+// 自转目标角速度，(rad/s)。正号与 fdb.body.yaw_dot 同向；实车转向相反时改为负值。
+// 该目标直接作为角速度内环的设定值，不受 MAX_OUT_CHASSIS_YAW_ANGLE 限幅。
+#define POS_DEBUG_YAW_SPIN_RATE             (10.00f)
 
 
 
@@ -280,19 +309,19 @@
 
 // Yaw 角度外环：输出目标角速度 rad/s。
 // 初期只使用 P，避免积分导致目标方向缓慢漂移。
-#define KP_CHASSIS_YAW_ANGLE                (1.50f)
+#define KP_CHASSIS_YAW_ANGLE                (4.00f)
 #define KI_CHASSIS_YAW_ANGLE                (0.00f)
 #define KD_CHASSIS_YAW_ANGLE                (0.00f)
 #define MAX_IOUT_CHASSIS_YAW_ANGLE          (0.00f)
-#define MAX_OUT_CHASSIS_YAW_ANGLE           (2.00f)  // rad/s
+#define MAX_OUT_CHASSIS_YAW_ANGLE           (6.00f)  // rad/s
 
 // Yaw 角速度内环：输出左右轮差动力矩 N*m。
 // 初期只使用 P，先确认极性和响应。
-#define KP_CHASSIS_YAW_VELOCITY             (3.00f)
-#define KI_CHASSIS_YAW_VELOCITY             (0.001f)
+#define KP_CHASSIS_YAW_VELOCITY             (5.00f)
+#define KI_CHASSIS_YAW_VELOCITY             (0.05f)
 #define KD_CHASSIS_YAW_VELOCITY             (0.00f)
-#define MAX_IOUT_CHASSIS_YAW_VELOCITY       (0.00f)
-#define MAX_OUT_CHASSIS_YAW_VELOCITY        (2.50f)  // N*m
+#define MAX_IOUT_CHASSIS_YAW_VELOCITY       (0.30f)
+#define MAX_OUT_CHASSIS_YAW_VELOCITY        (3.00f)  // N*m
 
 // vel_add PID参数
 #define KP_CHASSIS_VEL_ADD        (0.1f) //0.1

@@ -56,4 +56,17 @@ static inline float PosDebugYawReferenceStep(float reference, float measured,
     return remainderf(measured + error, two_pi);
 }
 
+/* Chassis-follow-gimbal: the gimbal joint angle received over UART is the
+ * chassis yaw error. Wrap it so a +/-pi jump of the transmitted angle cannot
+ * command the long way round, and hold inside the deadband so encoder and
+ * telemetry noise do not continuously command a turn.
+ */
+static inline float PosDebugYawFollowError(float joint_angle, float deadband)
+{
+    if (!isfinite(joint_angle)) return 0.0f;
+    const float error = remainderf(joint_angle, 6.28318530718f);
+    if (fabsf(error) <= deadband) return 0.0f;
+    return error;
+}
+
 #endif

@@ -144,7 +144,7 @@
     "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
     "cortex-debug.variableUseNaturalFormat": true,
     "python.analysis.stubPath": "C:\\Users\\cheng\\.kendryte\\k230_canmv_pylance\\f9b221a1cd10aefb\\typings",
-    "emberprobe.sampleFrequencyHz": 200,
+    "emberprobe.sampleFrequencyHz": 20,
     "memory-view.trackDebuggers": [
         "ozone",
         "orbit"

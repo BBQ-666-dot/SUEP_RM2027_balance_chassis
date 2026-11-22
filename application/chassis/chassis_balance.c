@@ -945,6 +945,18 @@ static PosDebugStandUpLeg_s GetStandUpLegFeedback(uint8_t leg)
     return feedback;
 }
 
+#if POS_DEBUG_YAW_ENABLE && POS_DEBUG_YAW_SPIN_ENABLE
+/**
+ * @brief          模式开关上档时，POS_DEBUG 的 yaw 使用恒定角速度自转而不是跟随云台
+ * @param[in]      none
+ * @retval         true-上档自转，false-中档保持原有跟随云台逻辑
+ */
+static bool PosDebugYawSpinActive(void)
+{
+    return switch_is_up(CHASSIS.rc->rc.s[CHASSIS_MODE_CHANNEL]);
+}
+#endif
+
 void ChassisReference(void)
 {
     const PosDebugStandUpLeg_s stand_up_legs[2] = {
@@ -1031,6 +1043,9 @@ void ChassisReference(void)
     static float pos_debug_x_dot_ref = 0.0f;
     static float pos_debug_yaw_ref = 0.0f;
     static ChassisMode_e last_mode = CHASSIS_OFF;
+#if POS_DEBUG_YAW_ENABLE && POS_DEBUG_YAW_SPIN_ENABLE
+    static bool pos_debug_yaw_spin_last = false;
+#endif
     switch (CHASSIS.mode) {
         case CHASSIS_STAND_UP: {
             length = 0.12f;
@@ -1076,6 +1091,17 @@ void ChassisReference(void)
                 pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
             }
 
+#if POS_DEBUG_YAW_ENABLE && POS_DEBUG_YAW_SPIN_ENABLE
+            // 上档自转与中档跟随云台之间切换时清一次 yaw 环，
+            // 避免自转时的角速度内环积分被带进跟随模式（反之亦然）。
+            const bool yaw_spin_active = PosDebugYawSpinActive();
+            if (yaw_spin_active != pos_debug_yaw_spin_last) {
+                PID_clear(&CHASSIS.pid.yaw_angle);
+                PID_clear(&CHASSIS.pid.yaw_velocity);
+                pos_debug_yaw_spin_last = yaw_spin_active;
+            }
+#endif
+
             if (CHASSIS.pos_debug_stand_up.state != POS_DEBUG_STAND_UP_LQR) {
                 length = POS_DEBUG_STAND_UP_LENGTH_REF;
                 angle = M_PI_2;
@@ -1118,6 +1144,47 @@ void ChassisReference(void)
             angle = M_PI_2;
 
         #if POS_DEBUG_YAW_ENABLE
+        #if POS_DEBUG_YAW_SPIN_ENABLE
+            // 模式开关上档：yaw 不跟随云台，改为恒定角速度自转。
+            if (yaw_spin_active) {
+                /*
+                 * 目标角速度在 YawController 中直接作为角速度内环设定值；
+                 * ref.body.yaw 保持跟踪实测角，退出自转时不会积累角度误差。
+                 */
+                pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
+                CHASSIS.ref.speed_vector.wz = POS_DEBUG_YAW_SPIN_RATE;
+            } else {
+        #endif
+        #if POS_DEBUG_YAW_FOLLOW_GIMBAL_ENABLE
+            /*
+             * 底盘跟随云台：板间串口收到的 yaw_motor_pos 是云台相对底盘的 yaw 偏角，
+             * 直接作为底盘 yaw 的角度误差。云台初始化完成前保持当前朝向，
+             * 不使用尚未校准的相对角（GetGimbalInitJudgeReturn() 为 true 表示初始化完成）。
+             */
+            float yaw_follow_error = 0.0f;
+            if (GetGimbalInitJudgeReturn()) {
+                yaw_follow_error = PosDebugYawFollowError(
+                    POS_DEBUG_YAW_FOLLOW_DIRECTION *
+                        (GetGimbalDeltaYawMid() - POS_DEBUG_YAW_FOLLOW_OFFSET),
+                    POS_DEBUG_YAW_FOLLOW_DEADBAND);
+            }
+
+            // 跟随模式不再使用遥控器速率，前馈置 0，转向由角度外环给出。
+            CHASSIS.ref.speed_vector.wz = 0.0f;
+
+        #if POS_DEBUG_YAW_ANGLE_LOOP_ENABLE
+            // 目标角 = 实测 + 误差；YawController 内部按 rad_format(ref - fdb) 取误差。
+            pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw + yaw_follow_error);
+        #else
+            // 无角度外环时直接按同一比例律给出目标角速度。
+            CHASSIS.ref.speed_vector.wz = fp32_constrain(
+                KP_CHASSIS_YAW_ANGLE * yaw_follow_error,
+                -MAX_OUT_CHASSIS_YAW_ANGLE,
+                MAX_OUT_CHASSIS_YAW_ANGLE);
+            pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
+        #endif
+
+        #else
             // 保持当前工程的遥控器转向极性：
             // rc_wz 左打为负，因此加负号后得到正的 yaw 指令。
             float yaw_rc_rate =
@@ -1135,6 +1202,10 @@ void ChassisReference(void)
         #else
             // 只调角速度内环时，不积累目标角度。
             pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
+        #endif
+        #endif  // POS_DEBUG_YAW_FOLLOW_GIMBAL_ENABLE
+        #if POS_DEBUG_YAW_SPIN_ENABLE
+            }
         #endif
 
             CHASSIS.ref.body.yaw = pos_debug_yaw_ref;
@@ -1596,6 +1667,8 @@ static void LegSplitController(void)
  *
  * 外环：yaw 角度误差 -> 目标 yaw 角速度
  * 内环：yaw 角速度误差 -> 左右轮差动力矩
+ * 模式开关上档（POS_DEBUG_YAW_SPIN_ENABLE）：旁路角度外环，直接以
+ * POS_DEBUG_YAW_SPIN_RATE 作为内环目标角速度，实现恒定角速度自转。
  */
 static void YawController(void)
 {
@@ -1628,6 +1701,17 @@ static void YawController(void)
         yaw_dot_ref,
         -MAX_OUT_CHASSIS_YAW_ANGLE,
         MAX_OUT_CHASSIS_YAW_ANGLE);
+
+#if POS_DEBUG_YAW_SPIN_ENABLE
+    /*
+     * 模式开关上档：恒定角速度自转，不再跟随云台。
+     * 自转目标一般高于角度外环的输出限幅，因此在限幅之后直接覆盖内环目标；
+     * 自转与跟随切换时 yaw 环已在 ChassisReference 中清零，不会残留积分。
+     */
+    if (PosDebugYawSpinActive()) {
+        yaw_dot_ref = POS_DEBUG_YAW_SPIN_RATE;
+    }
+#endif
 
     // 角速度内环输出为单侧车轮差动力矩。
     float yaw_torque = PID_calc(
