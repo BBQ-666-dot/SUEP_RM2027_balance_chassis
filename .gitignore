@@ -57,6 +57,7 @@ application/chassis/matlab_balance/slprj/
 # IDE / editor caches (keep shared .vscode JSON configuration)
 .idea/
 .settings/
+.cache/
 # AI tool-generated debug skill packs (machine-specific, regenerated per workspace)
 .agents/
 .vscode/ipch/
@@ -81,6 +82,8 @@ test/
 tests/*
 !tests/test_pos_debug_stand_up.c
 !tests/test_pos_debug_stand_up_integration.c
+!tests/test_pos_debug_drawback.c
+!tests/host_cmsis_shim.h
 !tests/run_pos_debug_tests.py
 __pycache__/
 .pytest_cache/

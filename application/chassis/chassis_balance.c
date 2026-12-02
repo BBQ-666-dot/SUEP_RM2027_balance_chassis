@@ -155,20 +155,10 @@ static ZeroCalibrate_s ZERO_CALIBRATE = {
 static float pos_debug_leg_length_target = POS_DEBUG_LEG_LENGTH_MID_REF;
 static PosDebugRollPid_s pos_debug_roll_pid = {0};
 
-static const PosDebugStandUpConfig_s POS_DEBUG_STAND_UP_CONFIG = {
-    .target_length = POS_DEBUG_STAND_UP_LENGTH_REF,
-    .takeover_length = POS_DEBUG_STAND_UP_TAKEOVER_LENGTH,
-    .takeover_theta = POS_DEBUG_STAND_UP_TAKEOVER_THETA,
-    .hold_ms = POS_DEBUG_STAND_UP_HOLD_MS,
-    .min_length = MIN_LEG_LENGTH,
-    .max_length = MAX_LEG_LENGTH,
-    .length_kp = KP_POS_DEBUG_STAND_UP_LENGTH,
-    .length_kd = KD_POS_DEBUG_STAND_UP_LENGTH,
-    .max_force = MAX_OUT_POS_DEBUG_STAND_UP_FORCE,
-    .theta_kp = KP_POS_DEBUG_STAND_UP_THETA,
-    .theta_kd = KD_POS_DEBUG_STAND_UP_THETA,
-    .max_tp = MAX_OUT_POS_DEBUG_STAND_UP_TP,
-};
+static ChassisDrawBackOutput_t draw_back_output;
+static float draw_back_theta_handoff[2] = {0.0f, 0.0f};
+static bool draw_back_theta_handoff_active = false;
+static bool draw_back_handoff_done = false;
 
 Chassis_s CHASSIS = {
     .mode = CHASSIS_OFF,
@@ -183,6 +173,10 @@ static bool IsZeroCalibrateGesture(void);
 static bool HandleZeroCalibration(void);
 static void AbortZeroCalibration(void);
 static bool IsZeroCalibrationSuccessful(void);
+static ChassisDrawBackInput_t ChassisReadDrawBackInput(void);
+static void ApplyDrawBackLegCommand(const ChassisDrawBackOutput_t *output);
+static void ResetBodyVelocityObserver(void);
+static void ResetPosDebugControllers(void);
 
 /*-------------------- Publish --------------------*/
 
@@ -225,6 +219,10 @@ void ChassisInit(void)
     /*-------------------- 值归零 --------------------*/
     memset(&CHASSIS.fdb, 0, sizeof(CHASSIS.fdb));
     memset(&CHASSIS.ref, 0, sizeof(CHASSIS.ref));
+
+    ChassisDrawBack_Reset(&CHASSIS.draw_back);
+    draw_back_theta_handoff_active = false;
+    draw_back_handoff_done = false;
 
     CHASSIS.fdb.leg[0].is_take_off = false;
     CHASSIS.fdb.leg[1].is_take_off = false;
@@ -524,6 +522,16 @@ void ChassisSetMode(void)
     // }
 
     if (CHASSIS.error_code & JOINT_ERROR_OFFSET) {  // 关节电机出错时的状态处理
+        AbortZeroCalibration();
+        CHASSIS.mode = CHASSIS_SAFE;
+        return;
+    }
+
+    if (switch_is_down(CHASSIS.rc->rc.s[CHASSIS_MODE_CHANNEL])) {
+        CHASSIS.error_code &= ~STAND_UP_TIMEOUT_OFFSET;
+    }
+
+    if (CHASSIS.error_code & STAND_UP_TIMEOUT_OFFSET) {  // 收腿超时后必须下档复位
         AbortZeroCalibration();
         CHASSIS.mode = CHASSIS_SAFE;
         return;
@@ -946,16 +954,80 @@ static void BodyMotionObserve(void)
  * @param[in]      none
  * @retval         none
  */
-static PosDebugStandUpLeg_s GetStandUpLegFeedback(uint8_t leg)
+static ChassisDrawBackInput_t ChassisReadDrawBackInput(void)
 {
-    const PosDebugStandUpLeg_s feedback = {
-        .length = CHASSIS.fdb.leg[leg].rod.L0,
-        .length_rate = CHASSIS.fdb.leg[leg].rod.dL0,
-        .theta = CHASSIS.fdb.leg[leg].rod.Theta,
-        // 对 Theta = PI/2 - Phi0 - body.phi 求导，避免混用反号的 LQR 状态。
-        .theta_rate = -CHASSIS.fdb.leg[leg].rod.dPhi0 - CHASSIS.fdb.body.phi_dot,
-    };
-    return feedback;
+    ChassisDrawBackInput_t input;
+
+    for (uint8_t i = 0; i < 2; i++) {
+        const Leg_t *leg = &CHASSIS.fdb.leg[i];
+        input.leg_length_m[i] = leg->rod.L0;
+        input.leg_length_rate_mps[i] = leg->rod.dL0;
+        input.leg_angle_rad[i] = leg->rod.Theta;
+        // 对 Theta = PI/2 - Phi0 - body.phi 求导。
+        input.leg_angle_rate_radps[i] = -leg->rod.dPhi0 - CHASSIS.fdb.body.phi_dot;
+    }
+
+    input.body_pitch_rad = CHASSIS.fdb.body.pitch;
+    input.body_roll_error_rad = PosDebugRollFeedback(
+        CHASSIS.fdb.body.roll,
+        POS_DEBUG_ROLL_ZERO_RAD,
+        POS_DEBUG_ROLL_ANGLE_DIRECTION);
+
+    return input;
+}
+
+static void ApplyDrawBackLegCommand(const ChassisDrawBackOutput_t *output)
+{
+    for (uint8_t i = 0; i < 2; i++) {
+        CHASSIS.cmd.leg[i].rod.F = output->leg_force_n[i];
+        CHASSIS.cmd.leg[i].rod.Tp = output->hip_torque_nm[i];
+        CalcVmc(
+            output->leg_force_n[i],
+            output->hip_torque_nm[i],
+            CHASSIS.fdb.leg[i].J,
+            CHASSIS.cmd.leg[i].joint.T);
+
+        for (uint8_t j = 0; j < 2; j++) {
+            if (!isfinite(CHASSIS.cmd.leg[i].joint.T[j])) {
+                CHASSIS.cmd.leg[i].joint.T[j] = 0.0f;
+            }
+        }
+    }
+}
+
+static void ResetBodyVelocityObserver(void)
+{
+    if (OBSERVER.body.v_kf.xhat_data == NULL ||
+        OBSERVER.body.v_kf.xhatminus_data == NULL ||
+        OBSERVER.body.v_kf.P_data == NULL ||
+        OBSERVER.body.v_kf.Pminus_data == NULL) {
+        return;
+    }
+
+    const float wheel_speed = WHEEL_RADIUS * 0.5f *
+        (CHASSIS.fdb.leg[0].wheel.Velocity + CHASSIS.fdb.leg[1].wheel.Velocity);
+
+    memset(OBSERVER.body.v_kf.xhat_data, 0,
+           sizeof(float) * OBSERVER.body.v_kf.xhatSize);
+    memset(OBSERVER.body.v_kf.xhatminus_data, 0,
+           sizeof(float) * OBSERVER.body.v_kf.xhatSize);
+    OBSERVER.body.v_kf.xhat_data[0] = wheel_speed;
+
+    const float P[4] = {100000.0f, 0.0f, 0.0f, 100000.0f};
+    memcpy(OBSERVER.body.v_kf.P_data, P, sizeof(P));
+    memcpy(OBSERVER.body.v_kf.Pminus_data, P, sizeof(P));
+}
+
+static void ResetPosDebugControllers(void)
+{
+    PID_clear(&CHASSIS.pid.pos_debug_leg_length_force[0]);
+    PID_clear(&CHASSIS.pid.pos_debug_leg_length_force[1]);
+    PID_clear(&CHASSIS.pid.wheel_stop[0]);
+    PID_clear(&CHASSIS.pid.wheel_stop[1]);
+    PID_clear(&CHASSIS.pid.yaw_angle);
+    PID_clear(&CHASSIS.pid.yaw_velocity);
+    PID_clear(&CHASSIS.pid.roll_angle);
+    PosDebugRollPidReset(&pos_debug_roll_pid);
 }
 
 #if POS_DEBUG_YAW_ENABLE && POS_DEBUG_YAW_SPIN_ENABLE
@@ -972,12 +1044,6 @@ static bool PosDebugYawSpinActive(void)
 
 void ChassisReference(void)
 {
-    const PosDebugStandUpLeg_s stand_up_legs[2] = {
-        GetStandUpLegFeedback(0), GetStandUpLegFeedback(1)};
-    const bool stand_up_completed = PosDebugStandUpUpdate(
-        &CHASSIS.pos_debug_stand_up, CHASSIS.mode == CHASSIS_POS_DEBUG,
-        HAL_GetTick(), stand_up_legs, &POS_DEBUG_STAND_UP_CONFIG);
-
     int16_t rc_x = 0, rc_wz = 0;
     int16_t rc_length = 0, rc_pos_debug_x = 0, rc_angle = 0;
     int16_t rc_roll = 0;
@@ -1085,23 +1151,70 @@ void ChassisReference(void)
         case CHASSIS_POS_DEBUG: {
             const float pos_debug_control_dt = CHASSIS.duration * MS_TO_S;
 
-            // 进入起立和 LQR 接管时各清一次历史量，防止起立期间积累的参考引起冲击。
-            if (last_mode != CHASSIS_POS_DEBUG || stand_up_completed) {
-                PID_clear(&CHASSIS.pid.pos_debug_leg_length_force[0]);
-                PID_clear(&CHASSIS.pid.pos_debug_leg_length_force[1]);
-                PID_clear(&CHASSIS.pid.wheel_stop[0]);
-                PID_clear(&CHASSIS.pid.wheel_stop[1]);
-
-                PID_clear(&CHASSIS.pid.yaw_angle);
-                PID_clear(&CHASSIS.pid.yaw_velocity);
-                PID_clear(&CHASSIS.pid.roll_angle);
-                PosDebugRollPidReset(&pos_debug_roll_pid);
+            // 进入 POS_DEBUG 时清一次历史量，防止上一轮起立或 LQR 的参考残留。
+            if (last_mode != CHASSIS_POS_DEBUG) {
+                ResetPosDebugControllers();
+                ChassisDrawBack_Reset(&CHASSIS.draw_back);
+                draw_back_handoff_done = false;
+                draw_back_theta_handoff_active = false;
 
                 length = 0.5f *
                     (CHASSIS.fdb.leg[0].rod.L0 + CHASSIS.fdb.leg[1].rod.L0);
                 pos_debug_x_ref = CHASSIS.fdb.leg_state[0].x;
                 pos_debug_x_dot_ref = 0.0f;
                 pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
+            }
+
+            const ChassisDrawBackInput_t draw_back_input = ChassisReadDrawBackInput();
+
+            if (CHASSIS.draw_back.state == CHASSIS_DRAWBACK_IDLE) {
+                ChassisDrawBack_Start(
+                    &CHASSIS.draw_back, &draw_back_input, HAL_GetTick());
+            }
+
+            if (CHASSIS.draw_back.state == CHASSIS_DRAWBACK_RETRACT ||
+                CHASSIS.draw_back.state == CHASSIS_DRAWBACK_SETTLE) {
+                (void)ChassisDrawBack_Update(
+                    &CHASSIS.draw_back, &draw_back_input, HAL_GetTick(),
+                    pos_debug_control_dt, &draw_back_output);
+            }
+
+            if (CHASSIS.draw_back.state == CHASSIS_DRAWBACK_FAULT) {
+                CHASSIS.error_code |= STAND_UP_TIMEOUT_OFFSET;
+                CHASSIS.mode = CHASSIS_SAFE;
+                break;
+            }
+
+            if (CHASSIS.draw_back.state == CHASSIS_DRAWBACK_DONE &&
+                !draw_back_handoff_done) {
+                ResetPosDebugControllers();
+                draw_back_theta_handoff[0] = -draw_back_input.leg_angle_rad[0];
+                draw_back_theta_handoff[1] = -draw_back_input.leg_angle_rad[1];
+                draw_back_theta_handoff_active = true;
+                ResetBodyVelocityObserver();
+
+                length = 0.5f *
+                    (draw_back_input.leg_length_m[0] + draw_back_input.leg_length_m[1]);
+                pos_debug_x_ref = CHASSIS.fdb.leg_state[0].x;
+                pos_debug_x_dot_ref = 0.0f;
+                pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
+                draw_back_handoff_done = true;
+            }
+
+            if (CHASSIS.draw_back.state != CHASSIS_DRAWBACK_DONE) {
+                length = 0.5f *
+                    (draw_back_input.leg_length_m[0] + draw_back_input.leg_length_m[1]);
+                angle = M_PI_2;
+                pos_debug_x_ref = CHASSIS.fdb.leg_state[0].x;
+                pos_debug_x_dot_ref = 0.0f;
+                pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
+                CHASSIS.ref.body.yaw = pos_debug_yaw_ref;
+                for (uint8_t i = 0; i < 2; i++) {
+                    CHASSIS.ref.leg_state[i].x = CHASSIS.fdb.leg_state[i].x;
+                    CHASSIS.ref.leg_state[i].x_dot = 0.0f;
+                }
+                // 此阶段速度目标保持为 0，不积累前后位移或 Yaw 请求。
+                break;
             }
 
 #if POS_DEBUG_YAW_ENABLE && POS_DEBUG_YAW_SPIN_ENABLE
@@ -1114,20 +1227,6 @@ void ChassisReference(void)
                 pos_debug_yaw_spin_last = yaw_spin_active;
             }
 #endif
-
-            if (CHASSIS.pos_debug_stand_up.state != POS_DEBUG_STAND_UP_LQR) {
-                length = POS_DEBUG_STAND_UP_LENGTH_REF;
-                angle = M_PI_2;
-                pos_debug_x_ref = CHASSIS.fdb.leg_state[0].x;
-                pos_debug_x_dot_ref = 0.0f;
-                pos_debug_yaw_ref = rad_format(CHASSIS.fdb.body.yaw);
-                CHASSIS.ref.body.yaw = pos_debug_yaw_ref;
-                for (uint8_t i = 0; i < 2; i++) {
-                    CHASSIS.ref.leg_state[i].x = CHASSIS.fdb.leg_state[i].x;
-                }
-                // 此阶段速度目标保持为 0，不积累前后位移或 Yaw 请求。
-                break;
-            }
 
             // 中档目标 0.20 m、上档目标 0.35 m，切换时限制目标腿长变化速度。
             length = PosDebugVelocityStep(
@@ -1251,6 +1350,13 @@ void ChassisReference(void)
         -rc_roll * RC_TO_ONE * roll_ref_limit,
         -roll_ref_limit,
         roll_ref_limit);
+
+    if (CHASSIS.mode != CHASSIS_POS_DEBUG) {
+        ChassisDrawBack_Reset(&CHASSIS.draw_back);
+        draw_back_handoff_done = false;
+        draw_back_theta_handoff_active = false;
+    }
+
     last_mode = CHASSIS.mode;
 }
 
@@ -1477,8 +1583,33 @@ static void LocomotionController(void)
             ? GetPosDebugThetaReference(l0_avg)
             : -X0_OFFSET;
 
-    CHASSIS.ref.leg_state[0].theta = theta_ref;
-    CHASSIS.ref.leg_state[1].theta = theta_ref;
+    for (uint8_t i = 0; i < 2; i++) {
+        CHASSIS.ref.leg_state[i].theta = theta_ref;
+    }
+
+    // DrawBack -> LQR 交接：先保持当前腿摆角，再以 5 rad/s 斜坡到平衡点。
+    if (CHASSIS.mode == CHASSIS_POS_DEBUG && draw_back_theta_handoff_active) {
+        const float handoff_dt = fp32_constrain(
+            CHASSIS.duration * MS_TO_S, 0.0f, CHASSIS_DRAWBACK_MAX_DT_S);
+        bool both_done = true;
+
+        for (uint8_t i = 0; i < 2; i++) {
+            draw_back_theta_handoff[i] = PosDebugVelocityStep(
+                draw_back_theta_handoff[i],
+                theta_ref,
+                CHASSIS_DRAWBACK_THETA_HANDOFF_RATE,
+                handoff_dt);
+            CHASSIS.ref.leg_state[i].theta = draw_back_theta_handoff[i];
+
+            if (fabsf(draw_back_theta_handoff[i] - theta_ref) > 1e-4f) {
+                both_done = false;
+            }
+        }
+
+        if (both_done) {
+            draw_back_theta_handoff_active = false;
+        }
+    }
 
 #if !USE_LQR10_CONTROLLER
     bool is_take_off = CHASSIS.fdb.leg[0].is_take_off || CHASSIS.fdb.leg[1].is_take_off;
@@ -1958,35 +2089,56 @@ static void ConsoleDebug(void)
     }
 }
 
+static void SetLqrWheelOutput(void)
+{
+    // LQR 坐标系力矩转换到两个驱动轮的实际电机方向。
+    CHASSIS.wheel_motor[0].set.tor =
+        POS_DEBUG_WHEEL_TORQUE_DIRECTION * CHASSIS.cmd.leg[0].wheel.T * W0_DIRECTION;
+    CHASSIS.wheel_motor[1].set.tor =
+        POS_DEBUG_WHEEL_TORQUE_DIRECTION * CHASSIS.cmd.leg[1].wheel.T * W1_DIRECTION;
+
+    CHASSIS.wheel_motor[0].set.value =
+        WheelTorqueTo3508Cmd(CHASSIS.wheel_motor[0].set.tor);
+    CHASSIS.wheel_motor[1].set.value =
+        WheelTorqueTo3508Cmd(CHASSIS.wheel_motor[1].set.tor);
+}
+
+static void SetDrawBackWheelOutput(void)
+{
+#if CHASSIS_DRAWBACK_WHEEL_MODE == 0
+    // PDF DrawBack：Recovery 阶段轮力矩为零。
+    for (uint8_t i = 0; i < 2; i++) {
+        CHASSIS.wheel_motor[i].set.tor = 0.0f;
+        CHASSIS.wheel_motor[i].set.value = 0.0f;
+    }
+#elif CHASSIS_DRAWBACK_WHEEL_MODE == 1
+    // 地面摩擦较大时可用轮速阻尼，避免收腿时整车滑移。
+    for (uint8_t i = 0; i < 2; i++) {
+        CHASSIS.wheel_motor[i].set.tor = 0.0f;
+        CHASSIS.wheel_motor[i].set.value = WheelValueTo3508Cmd(PID_calc(
+            &CHASSIS.pid.wheel_stop[i],
+            CHASSIS.wheel_motor[i].fdb.vel,
+            0.0f));
+    }
+#else
+    SetLqrWheelOutput();
+#endif
+}
+
 static void ConsolePosDebug(void)
 {
-    // 驱动轮从进入 POS_DEBUG 的首个周期即由 LQR 控制；起立条件只限制关节接管。
-    LocomotionController();
-    if (CHASSIS.pos_debug_stand_up.state == POS_DEBUG_STAND_UP_LQR) {
-        // 关节接管后恢复原有腿长力环及姿态补偿。
+    const bool draw_back_active =
+        CHASSIS.draw_back.state == CHASSIS_DRAWBACK_RETRACT ||
+        CHASSIS.draw_back.state == CHASSIS_DRAWBACK_SETTLE;
+
+    if (draw_back_active) {
+        ApplyDrawBackLegCommand(&draw_back_output);
+    } else {
+        LocomotionController();
         RollController();
         LegSplitController();
         YawController();
         LegTorqueController();
-    } else {
-        // 收腿和摆腿同时进行；不叠加可能抵消收腿的重力前馈或其他控制器。
-        for (uint8_t i = 0; i < 2; i++) {
-            const PosDebugStandUpLeg_s feedback = GetStandUpLegFeedback(i);
-            const float tp_direction = (i == 0)
-                ? POS_DEBUG_STAND_UP_LEFT_TP_DIRECTION
-                : POS_DEBUG_STAND_UP_RIGHT_TP_DIRECTION;
-            const PosDebugStandUpCommand_s command = PosDebugStandUpLegCommand(
-                &feedback, &POS_DEBUG_STAND_UP_CONFIG, tp_direction);
-            CHASSIS.cmd.leg[i].rod.F = command.force;
-            CHASSIS.cmd.leg[i].rod.Tp = command.tp;
-            CalcVmc(command.force, command.tp, CHASSIS.fdb.leg[i].J,
-                    CHASSIS.cmd.leg[i].joint.T);
-            for (uint8_t joint = 0; joint < 2; joint++) {
-                if (!isfinite(CHASSIS.cmd.leg[i].joint.T[joint])) {
-                    CHASSIS.cmd.leg[i].joint.T[joint] = 0.0f;
-                }
-            }
-        }
     }
 
     // 关节极性沿用已经工作的正常模式 VMC 力矩映射。
@@ -1995,29 +2147,20 @@ static void ConsolePosDebug(void)
     CHASSIS.joint_motor[2].set.tor = CHASSIS.cmd.leg[1].joint.T[0] * J2_DIRECTION;
     CHASSIS.joint_motor[3].set.tor = CHASSIS.cmd.leg[1].joint.T[1] * J3_DIRECTION;
 
+    const float joint_limit = draw_back_active
+        ? CHASSIS_DRAWBACK_MAX_JOINT_TORQUE_NM
+        : POS_DEBUG_MAX_JOINT_TORQUE;
+
     for (uint8_t i = 0; i < 4; i++) {
         CHASSIS.joint_motor[i].set.tor = fp32_constrain(
-            CHASSIS.joint_motor[i].set.tor, -POS_DEBUG_MAX_JOINT_TORQUE,
-            POS_DEBUG_MAX_JOINT_TORQUE);
+            CHASSIS.joint_motor[i].set.tor, -joint_limit, joint_limit);
     }
 
-    // LQR 坐标系力矩转换到两个驱动轮的实际电机方向。
-    // 整体执行极性由 POS_DEBUG_WHEEL_TORQUE_DIRECTION 配置，保持当前已验证值。
-    CHASSIS.wheel_motor[0].set.tor =
-        POS_DEBUG_WHEEL_TORQUE_DIRECTION *
-        CHASSIS.cmd.leg[0].wheel.T *
-        W0_DIRECTION;
-
-    CHASSIS.wheel_motor[1].set.tor =
-        POS_DEBUG_WHEEL_TORQUE_DIRECTION *
-        CHASSIS.cmd.leg[1].wheel.T *
-        W1_DIRECTION;
-
-    CHASSIS.wheel_motor[0].set.value =
-        WheelTorqueTo3508Cmd(CHASSIS.wheel_motor[0].set.tor);
-
-    CHASSIS.wheel_motor[1].set.value =
-        WheelTorqueTo3508Cmd(CHASSIS.wheel_motor[1].set.tor);
+    if (draw_back_active) {
+        SetDrawBackWheelOutput();
+    } else {
+        SetLqrWheelOutput();
+    }
 }
 
 static void ConsoleStandUp(void)

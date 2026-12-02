@@ -47,21 +47,36 @@
 #define POS_DEBUG_GRAVITY_FF_RATIO      (1.0f)  // POS_DEBUG 重力前馈比例；下地初调从 20% 开始
 #define POS_DEBUG_GAS_SPRING_FORCE_N    (150.0f) // 每条腿一根气弹簧的额定推力（N）
 
-// 每次进入 POS_DEBUG 关节先起立；双腿分别满足长度/角度条件并保持 100 ms 后关节接入 LQR。
-// 起立关节只使用独立 F/Tp PD，不叠加 LQR、Roll、Yaw 或重力前馈；驱动轮始终使用 LQR。
-#define POS_DEBUG_STAND_UP_LENGTH_REF       (0.18f)  // m，收腿目标低于接管门槛，避免渐近等待
-#define POS_DEBUG_STAND_UP_TAKEOVER_LENGTH  (0.25f)  // m，要求左右腿都不超过此值
-#define POS_DEBUG_STAND_UP_TAKEOVER_THETA   (0.35f)  // rad，|rod.Theta| 的初始调试阈值
-#define POS_DEBUG_STAND_UP_HOLD_MS          (2U)
-#define KP_POS_DEBUG_STAND_UP_LENGTH       (450.0f) // N/m 250
-#define KD_POS_DEBUG_STAND_UP_LENGTH       (25.0f)  // N/(m/s)，使用实测速度阻尼
-#define MAX_OUT_POS_DEBUG_STAND_UP_FORCE   (30.0f)  // N，起立阶段 F 绝对值上限
-#define KP_POS_DEBUG_STAND_UP_THETA        (6.5f)   // N*m/rad，2个关节的力矩增益
-#define KD_POS_DEBUG_STAND_UP_THETA        (0.15f)  // N*m/(rad/s)
-#define MAX_OUT_POS_DEBUG_STAND_UP_TP      (3.5f)   // N*m，起立阶段 Tp 绝对值上限
-// 当前映射下 rod.Theta 增大需要 Phi0 减小，因此两侧默认均为 -1；最终仍乘各关节方向。
-#define POS_DEBUG_STAND_UP_LEFT_TP_DIRECTION  (-1.0f)
-#define POS_DEBUG_STAND_UP_RIGHT_TP_DIRECTION (-1.0f)
+/*================ CHASSIS_DRAWBACK 收腿起立 ================*/
+// 参考 PDF DrawBack：腿摆角 200 deg/s 转到竖直，腿长 1.2 m/s 收到目标。
+// 最小腿长按实车设置为 0.185 m。
+#define CHASSIS_DRAWBACK_TARGET_LENGTH_M                (0.185f)
+#define CHASSIS_DRAWBACK_LENGTH_RATE_MPS                (1.2f)
+#define CHASSIS_DRAWBACK_ANGLE_RATE_RADPS               (3.4906585f)
+
+#define CHASSIS_DRAWBACK_LENGTH_TOLERANCE_M             (0.05f)
+#define CHASSIS_DRAWBACK_LENGTH_DIFFERENCE_TOLERANCE_M  (0.04f)
+#define CHASSIS_DRAWBACK_ANGLE_TOLERANCE_RAD            (0.2617994f)
+#define CHASSIS_DRAWBACK_PITCH_TOLERANCE_RAD            (0.45f)
+#define CHASSIS_DRAWBACK_ROLL_TOLERANCE_RAD             (0.3490659f)
+
+#define CHASSIS_DRAWBACK_SETTLE_HOLD_MS                 (30U)
+#define CHASSIS_DRAWBACK_TIMEOUT_MS                     (4000U)
+#define CHASSIS_DRAWBACK_MAX_DT_S                       (0.02f)
+
+#define CHASSIS_DRAWBACK_LENGTH_KP                      (450.0f)
+#define CHASSIS_DRAWBACK_LENGTH_KD                      (25.0f)
+#define CHASSIS_DRAWBACK_MAX_LEG_FORCE_N                (30.0f)
+
+#define CHASSIS_DRAWBACK_ANGLE_KP                       (6.5f)
+#define CHASSIS_DRAWBACK_ANGLE_KD                       (0.15f)
+#define CHASSIS_DRAWBACK_MAX_HIP_TORQUE_NM              (3.5f)
+#define CHASSIS_DRAWBACK_LEFT_HIP_TORQUE_DIRECTION      (-1.0f)
+#define CHASSIS_DRAWBACK_RIGHT_HIP_TORQUE_DIRECTION     (-1.0f)
+
+#define CHASSIS_DRAWBACK_MAX_JOINT_TORQUE_NM            (3.0f)
+#define CHASSIS_DRAWBACK_WHEEL_MODE                     (0)
+#define CHASSIS_DRAWBACK_THETA_HANDOFF_RATE             (5.0f)
 
 // POS_DEBUG 腿长相关 theta 平衡点。
 // 控制器使用 theta_error = theta_fdb - theta_ref；等价的 X0_OFFSET 为 -theta_ref。
@@ -296,7 +311,7 @@
 #define MIN_J2_ANGLE (-M_PI) // (rad)关节角度下限
 #define MIN_J3_ANGLE (-M_PI) // (rad)关节角度下限
 
-#define MIN_LEG_LENGTH       ( 0.1f)
+#define MIN_LEG_LENGTH       ( 0.18f)
 #define MIN_LEG_ANGLE        ( M_PI_2 - MAX_DELTA_ROD_ANGLE)
 #define MIN_SPEED            (-MAX_SPEED)
 #define MIN_SPEED_VECTOR_VX  (-MAX_SPEED_VECTOR_VX)
