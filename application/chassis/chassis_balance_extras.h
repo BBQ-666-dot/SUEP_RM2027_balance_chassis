@@ -7,6 +7,10 @@
 
 extern void GetK(float l, float k[2][6], bool is_take_off);
 
+extern void GetK10(float h_l, float h_r, float k[4][10]);
+
+extern void GetUd10(float h_l, float h_r, float u[4]);
+
 extern void GetL0AndPhi0(float phi1, float phi4, float L0_Phi0[2]);
 
 extern void GetdL0AnddPhi0(float J[2][2], float d_phi1, float d_phi4, float dL0_dPhi0[2]);

@@ -166,6 +166,32 @@ typedef struct
     ChassisSpeedVector_t speed_vector;
 } Ref_t;
 
+/**
+ * @brief 10 状态整车 LQR 的输入向量
+ * @note  字段名和顺序与 K 表的列一一对应：
+ *          X = [s, ds, phi_yaw, dphi_yaw, theta_l, dtheta_l,
+ *               theta_r, dtheta_r, theta_b, dtheta_b]
+ *        全部为“反馈 - 目标”，与 LocomotionController 里的 +K·x 配套
+ *        （等价于教科书的 u = -K·e，e = 目标 - 反馈）。
+ *        符号约定只在 Lqr10StateUpdate() 里处理一次。
+ */
+typedef struct
+{
+    float s;         // (m)     机体位移误差，沿运行方向为正
+    float ds;        // (m/s)   机体速度误差
+    float phi_yaw;   // (rad)   航向角误差（暂无反馈，恒 0）
+    float dphi_yaw;  // (rad/s) 航向角速度误差（暂无反馈，恒 0）
+    float theta_l;   // (rad)   左腿摆角误差
+    float dtheta_l;  // (rad/s) 左腿摆角速度
+    float theta_r;   // (rad)   右腿摆角误差
+    float dtheta_r;  // (rad/s) 右腿摆角速度
+    float theta_b;   // (rad)   机体俯仰角，前倾为正
+    float dtheta_b;  // (rad/s) 俯仰角速度
+} Lqr10State_t;
+
+/* K 表的列数，与 Lqr10State_t 的字段数必须一致 */
+#define LQR10_STATE_COUNT 10
+
 typedef struct Cmd
 {
     struct leg

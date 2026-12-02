@@ -139,7 +139,7 @@
     },
     "C_Cpp.formatting": "default",
 
-    "cmake.cmakePath": "C:\\Program Files\\JetBrains\\CLion 2025.3.3\\bin\\cmake\\win\\x64\\bin\\cmake.exe",
+    "cmake.cmakePath": "cube-cmake",
     "cmake.configureOnOpen": true,
     "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
     "cortex-debug.variableUseNaturalFormat": true,
@@ -156,5 +156,17 @@
     "orbit.defaultProgram": "d:\\rm\\chezu\\balance_infantry(chuan)\\chassis\\SUEP_RM2027_balance_chassis\\build\\standard_robot.elf",
     "python.analysis.extraPaths": [
         "C:\\Users\\cheng\\.kendryte\\k230_canmv_stubs\\f76584b175753c3603e00a1559baed550b5b37fc"
+    ],
+    "cmake.configureArgs": [
+        "-DCMAKE_COMMAND=cube-cmake"
+    ],
+    "cmake.preferredGenerators": [
+        "Ninja"
+    ],
+    "stm32cube-ide-clangd.path": "cube",
+    "stm32cube-ide-clangd.arguments": [
+        "starm-clangd",
+        "--query-driver=${env:CUBE_BUNDLE_PATH}/gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gcc*",
+        "--query-driver=${env:CUBE_BUNDLE_PATH}/gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-g++*"
     ]
 }

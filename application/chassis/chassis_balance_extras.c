@@ -2,12 +2,80 @@
 
 #if (CHASSIS_TYPE == CHASSIS_BALANCE)
 #include "math.h"
+#include "lqr10_wholebody.hpp"   /* 浙大 MATLAB 链路生成的 4x10x10 系数表 */
 
 static float ClampUnit(float x)
 {
     if (x > 1.0f) return 1.0f;
     if (x < -1.0f) return -1.0f;
     return x;
+}
+
+/*============================================================================*/
+/*  10 状态整车 LQR 增益表 (浙大 equation.m/lqr_fit.m 生成)                   */
+/*----------------------------------------------------------------------------*/
+/*  X = [s, ds, phi_yaw, dphi_yaw, theta_l, dtheta_l, theta_r, dtheta_r,      */
+/*       theta_b, dtheta_b]                                                   */
+/*  u = [T_w_l, T_w_r, T_b_l, T_b_r]                                          */
+/*                                                                            */
+/*  每个增益是 (h_l, h_r) 的二元三次多项式(poly33)，系数顺序:                  */
+/*     1, h_l, h_r, h_l^2, h_l*h_r, h_r^2, h_l^3, h_l^2*h_r, h_l*h_r^2, h_r^3 */
+/*  拟合范围 h = 0.10 ~ 0.32 m，超出后多项式会外推失真，故先夹住。            */
+/*============================================================================*/
+#define LQR10_H_MIN (0.10f)
+#define LQR10_H_MAX (0.32f)
+
+/**
+ * @brief 二元三次多项式求值 (poly33)
+ * @param[in]  c 10 个系数
+ * @param[in]  x 左腿长
+ * @param[in]  y 右腿长
+ * @return 多项式值
+ */
+static float Poly33(const float c[10], float x, float y)
+{
+    return c[0] + c[1] * x + c[2] * y + c[3] * x * x + c[4] * x * y +
+           c[5] * y * y + c[6] * x * x * x + c[7] * x * x * y +
+           c[8] * x * y * y + c[9] * y * y * y;
+}
+
+/**
+ * @brief 获取 10 状态整车 LQR 增益矩阵
+ * @param[in]  h_l 左腿长 (m)
+ * @param[in]  h_r 右腿长 (m)
+ * @param[out] k   [4][10] 增益矩阵，行对应 u=[T_w_l, T_w_r, T_b_l, T_b_r]
+ */
+void GetK10(float h_l, float h_r, float k[4][10])
+{
+    /* 拟合区间外直接夹住，避免三次多项式外推发散 */
+    if (h_l < LQR10_H_MIN) h_l = LQR10_H_MIN;
+    if (h_l > LQR10_H_MAX) h_l = LQR10_H_MAX;
+    if (h_r < LQR10_H_MIN) h_r = LQR10_H_MIN;
+    if (h_r > LQR10_H_MAX) h_r = LQR10_H_MAX;
+
+    for (uint8_t i = 0; i < 4; i++) {
+        for (uint8_t j = 0; j < 10; j++) {
+            k[i][j] = Poly33(kMatureLqrPoly_whole[i][j], h_l, h_r);
+        }
+    }
+}
+
+/**
+ * @brief 10 状态整车 LQR 前馈力矩 U_d（本车 x_c=0，全 0，保留接口）
+ * @param[in]  h_l 左腿长 (m)
+ * @param[in]  h_r 右腿长 (m)
+ * @param[out] u   [4] 前馈广义力矩
+ */
+void GetUd10(float h_l, float h_r, float u[4])
+{
+    if (h_l < LQR10_H_MIN) h_l = LQR10_H_MIN;
+    if (h_l > LQR10_H_MAX) h_l = LQR10_H_MAX;
+    if (h_r < LQR10_H_MIN) h_r = LQR10_H_MIN;
+    if (h_r > LQR10_H_MAX) h_r = LQR10_H_MAX;
+
+    for (uint8_t i = 0; i < 4; i++) {
+        u[i] = Poly33(kU_dPoly_whole[i], h_l, h_r);
+    }
 }
 
 /**

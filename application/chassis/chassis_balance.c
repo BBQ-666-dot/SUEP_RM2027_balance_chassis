@@ -52,6 +52,19 @@
 #define CLOSE_LEG_RIGHT 0  // 关闭右腿输出
 #define LIFTED_UP 0        // 被架起
 
+/*============================================================================*/
+/*  LQR 控制器选择                                                            */
+/*----------------------------------------------------------------------------*/
+/*  1 = 10 状态整车 LQR：一次算 4 个广义力矩                                  */
+/*      u = [T_w_l, T_w_r, T_b_l, T_b_r]                                      */
+/*  0 = 原 6 状态单腿 LQR：每条腿各算一遍                                     */
+/*  两条路径都保留，上车不对就把这个宏改回 0。                                 */
+/*============================================================================*/
+#define USE_LQR10_CONTROLLER 1
+
+/*  10 状态 LQR 的输入符号约定统一在 Lqr10StateUpdate() 里处理，              */
+/*  这里不再保留逐状态的 ±1 宏，避免同一个符号在多个地方各翻一次。             */
+
 // Parameters on ---------------------
 #define MS_TO_S 0.001f
 
@@ -1377,12 +1390,86 @@ static float GetPosDebugThetaReference(float leg_length)
         POS_DEBUG_THETA_REF_L0_3, POS_DEBUG_THETA_REF_VALUE_3);
 }
 
+/*============================================================================*/
+/*  10 状态 LQR 的输入                                                        */
+/*----------------------------------------------------------------------------*/
+/*  这里是整个工程唯一允许对 LQR 输入“减目标 / 取负号”的地方，别处不要再翻。   */
+/*  所有状态统一为 fdb - ref，与后面的 +K·x 配套。                            */
+/*============================================================================*/
+_Static_assert(
+    sizeof(Lqr10State_t) == LQR10_STATE_COUNT * sizeof(float),
+    "Lqr10State_t 必须是 N 个连续 float，否则与 K 表的列序对不上");
+
+/**
+ * @brief          采集 10 状态 LQR 的输入
+ * @param[out]     st  状态向量
+ * @param[in]      fdb 反馈
+ * @param[in]      ref 目标
+ * @retval         none
+ */
+static void Lqr10StateUpdate(Lqr10State_t * st, const Fdb_t * fdb, const Ref_t * ref)
+{
+    // 前后运动：模型 s 与 body.x 反号，故直接用 leg_state.x（= -body.x）
+    st->s  = ref->leg_state[0].x - fdb->leg_state[0].x;
+    st->ds = ref->leg_state[0].x_dot - fdb->leg_state[0].x_dot;
+
+    // 航向：本机暂无可靠 yaw 反馈，先接 0（新 K 的 yaw 增益约 0.03，等于先关掉）。
+    // 接入 IMU yaw 后只改这两行。
+    st->phi_yaw  = 0.0f;
+    st->dphi_yaw = 0.0f;
+
+    // 左右腿摆角。ref.theta_dot 目前恒为 0，统一减法与原实现等价。
+    st->theta_l  = fdb->leg_state[0].theta - ref->leg_state[0].theta;
+    st->dtheta_l = fdb->leg_state[0].theta_dot - ref->leg_state[0].theta_dot;
+    st->theta_r  = fdb->leg_state[1].theta - ref->leg_state[1].theta;
+    st->dtheta_r = fdb->leg_state[1].theta_dot - ref->leg_state[1].theta_dot;
+
+    // 机体俯仰：K 表的 theta_b 以“前倾为正”，本工程 leg_state.phi = -body.phi，
+    // 所以直接从 body.phi 取，不再经 leg_state 绕一次符号。
+    // 交叉验证：旧 6 状态 K 在 h=0.20 的 phi 增益 +4.81，新表 theta_b 增益
+    // -4.82，取负后同号同量级，说明两者是同一物理量的镜像。
+    st->theta_b = fdb->body.phi;
+
+    // 注意：leg_state.phi_dot = +body.phi_dot，而 leg_state.phi = -body.phi，
+    // 这两个量本身不是“值 + 导数”对。此处沿用原映射以保持行为不变；
+    // 若台架确认俯仰角速度应与 theta_b 同号，把本行换成 fdb->body.phi_dot。
+    st->dtheta_b = fdb->leg_state[0].phi_dot;
+}
+
+/**
+ * @brief          结构体 -> 列向量
+ * @param[in]      st 状态向量
+ * @param[out]     x  列向量，顺序与 K 表一致
+ * @retval         none
+ * @note           显式逐项展开，不用 memcpy：以后改字段顺序会在这里暴露出来。
+ */
+static void Lqr10StateToVector(const Lqr10State_t * st, float x[LQR10_STATE_COUNT])
+{
+    x[0] = st->s;
+    x[1] = st->ds;
+    x[2] = st->phi_yaw;
+    x[3] = st->dphi_yaw;
+    x[4] = st->theta_l;
+    x[5] = st->dtheta_l;
+    x[6] = st->theta_r;
+    x[7] = st->dtheta_r;
+    x[8] = st->theta_b;
+    x[9] = st->dtheta_b;
+}
+
 static void LocomotionController(void)
 {
     // 计算LQR增益=============================================
+#if USE_LQR10_CONTROLLER
+    float k10[4][10];
+    float x10[LQR10_STATE_COUNT];
+    float u10[4];
+    Lqr10State_t state;
+#else
     float k[2][6];
     float x[6];
     float T_Tp[2];
+#endif
     const float l0_avg =
         0.5f * (CHASSIS.fdb.leg[0].rod.L0 + CHASSIS.fdb.leg[1].rod.L0);
     const float theta_ref =
@@ -1393,15 +1480,54 @@ static void LocomotionController(void)
     CHASSIS.ref.leg_state[0].theta = theta_ref;
     CHASSIS.ref.leg_state[1].theta = theta_ref;
 
+#if !USE_LQR10_CONTROLLER
     bool is_take_off = CHASSIS.fdb.leg[0].is_take_off || CHASSIS.fdb.leg[1].is_take_off;
 #if LIFTED_UP
     is_take_off = true;
 #endif
+#endif /* !USE_LQR10_CONTROLLER */
     // if (CHASSIS.step == JUMP_STEP_RECOVERY) {
     //     is_take_off = true;
     // }
+#if USE_LQR10_CONTROLLER
+    //==================== 10 状态整车 LQR ====================
+    //  X = [s, ds, phi_yaw, dphi_yaw, theta_l, dtheta_l,
+    //       theta_r, dtheta_r, theta_b, dtheta_b]
+    //  u = [T_w_l, T_w_r, T_b_l, T_b_r]
+    //  状态的取法、符号约定和 yaw 的空接说明见 Lqr10StateUpdate()。
+    {
+        const float h_l = CHASSIS.fdb.leg[0].rod.L0;
+        const float h_r = CHASSIS.fdb.leg[1].rod.L0;
+
+        Lqr10StateUpdate(&state, &CHASSIS.fdb, &CHASSIS.ref);
+        Lqr10StateToVector(&state, x10);
+
+        GetK10(h_l, h_r, k10);
+        GetUd10(h_l, h_r, u10);   // 前馈项，本车 x_c=0 时全 0
+
+        for (uint8_t row = 0; row < 4; row++) {
+            for (uint8_t col = 0; col < LQR10_STATE_COUNT; col++) {
+                u10[row] += k10[row][col] * x10[col];
+            }
+        }
+
+        CHASSIS.cmd.leg[0].wheel.T = fp32_constrain(
+            POS_DEBUG_WHEEL_LQR_GAIN_SCALE * u10[0],
+            -POS_DEBUG_MAX_WHEEL_TORQUE, POS_DEBUG_MAX_WHEEL_TORQUE);
+        CHASSIS.cmd.leg[1].wheel.T = fp32_constrain(
+            POS_DEBUG_WHEEL_LQR_GAIN_SCALE * u10[1],
+            -POS_DEBUG_MAX_WHEEL_TORQUE, POS_DEBUG_MAX_WHEEL_TORQUE);
+
+        CHASSIS.cmd.leg[0].rod.Tp = fp32_constrain(
+            POS_DEBUG_LEFT_LEG_TP_DIRECTION * POS_DEBUG_LEG_ANGLE_GAIN_SCALE * u10[2],
+            -POS_DEBUG_MAX_LEG_TP, POS_DEBUG_MAX_LEG_TP);
+        CHASSIS.cmd.leg[1].rod.Tp = fp32_constrain(
+            POS_DEBUG_RIGHT_LEG_TP_DIRECTION * POS_DEBUG_LEG_ANGLE_GAIN_SCALE * u10[3],
+            -POS_DEBUG_MAX_LEG_TP, POS_DEBUG_MAX_LEG_TP);
+    }
+#else
     for (uint8_t i = 0; i < 2; i++) {
-                const float tp_direction =
+        const float tp_direction =
             (i == 0) ? POS_DEBUG_LEFT_LEG_TP_DIRECTION
                      : POS_DEBUG_RIGHT_LEG_TP_DIRECTION;
         // float l0_avg = 0.5f * (CHASSIS.fdb.leg[0].rod.L0 + CHASSIS.fdb.leg[1].rod.L0);
@@ -1456,6 +1582,7 @@ static void LocomotionController(void)
         // T_Tp[1] 使用完整六状态 LQR，经 VMC 控制关节电机。
         CHASSIS.cmd.leg[i].rod.Tp = fp32_constrain(tp_direction *POS_DEBUG_LEG_ANGLE_GAIN_SCALE *T_Tp[1],-POS_DEBUG_MAX_LEG_TP,POS_DEBUG_MAX_LEG_TP);
     }
+#endif /* USE_LQR10_CONTROLLER */
 
 }
 
