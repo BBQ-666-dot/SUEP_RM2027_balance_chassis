@@ -21,23 +21,24 @@
 #include "robot_param.h"
 
 #if (CHASSIS_TYPE == CHASSIS_BALANCE)
+#include "chassis_drawback.h"
 #include "IMU_task.h"
 #include "custom_typedef.h"
 #include "kalman_filter.h"
 #include "math.h"
 #include "motor.h"
 #include "pid.h"
-#include "pos_debug_stand_up.h"
 #include "remote_control.h"
 #include "struct_typedef.h"
 #include "user_lib.h"
 
 // clang-format off
-#define JOINT_ERROR_OFFSET   ((uint8_t)1 << 0)  // 关节电机错误偏移量
-#define WHEEL_ERROR_OFFSET   ((uint8_t)1 << 1)  // 驱动轮电机错误偏移量
-#define DBUS_ERROR_OFFSET    ((uint8_t)1 << 2)  // dbus错误偏移量
-#define IMU_ERROR_OFFSET     ((uint8_t)1 << 3)  // imu错误偏移量
-#define FLOATING_OFFSET      ((uint8_t)1 << 4)  // 悬空状态偏移量
+#define JOINT_ERROR_OFFSET      ((uint8_t)1 << 0)  // 关节电机错误偏移量
+#define WHEEL_ERROR_OFFSET      ((uint8_t)1 << 1)  // 驱动轮电机错误偏移量
+#define DBUS_ERROR_OFFSET       ((uint8_t)1 << 2)  // dbus错误偏移量
+#define IMU_ERROR_OFFSET        ((uint8_t)1 << 3)  // imu错误偏移量
+#define FLOATING_OFFSET         ((uint8_t)1 << 4)  // 悬空状态偏移量
+#define STAND_UP_TIMEOUT_OFFSET ((uint8_t)1 << 5)  // 收腿起立超时
 // clang-format on
 
 /*-------------------- Structural definition --------------------*/
@@ -270,7 +271,7 @@ typedef struct
     uint8_t error_code;    // 底盘错误代码
     int8_t step;           // 底盘运行步骤号
     uint32_t step_time;    // (ms)底盘步骤运行时间
-    PosDebugStandUp_s pos_debug_stand_up;  // POS_DEBUG 起立阶段及接管计时，可直接观测
+    ChassisDrawBack_t draw_back;  // POS_DEBUG 收腿起立状态机，可直接观测
 
     /*-------------------- Motors --------------------*/
     // 平衡底盘有2个驱动轮电机和4个关节电机

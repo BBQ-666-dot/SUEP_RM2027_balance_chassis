@@ -166,6 +166,7 @@ set(APPLICATION_SOURCES
     ${APPLICATION_DIR}/chassis/chassis_task.c
     ${APPLICATION_DIR}/chassis/chassis_balance.c
     ${APPLICATION_DIR}/chassis/chassis_balance_extras.c
+    ${APPLICATION_DIR}/chassis/chassis_drawback.c
     ${APPLICATION_DIR}/chassis/chassis_mecanum.c
     ${APPLICATION_DIR}/chassis/chassis_omni.c
     ${APPLICATION_DIR}/chassis/chassis_steering.c
